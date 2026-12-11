@@ -5,6 +5,8 @@
 #   (2026-11-21) GitHub 예약이 한 시간에 한 번꼴로만 켜져 실행 사이 5~35분이 비던 것을 막으려고,
 #   수집 실행이 시작하자마자 다음 수집 실행을 직접 예약(workflow_dispatch)해 둠 → 끝나는 즉시 다음 실행이 이어받음(이어달리기).
 #   예약(cron)은 이어달리기가 끊겼을 때 다시 잇는 예비용.
+#   (2026-12-11) 유튜브(youtube.yml) 예약이 자주 안 켜져서, 수집 실행이 시작할 때 유튜브 수집(2시간 30분 넘게 안 돌았으면)·
+#   오늘 리포트(09:10이 지났는데 없으면)를 대신 켬. youtube.yml의 예약(cron)은 그대로 둠(예비용).
 # - 리포트의 빈 구간 채우기(2026-11-21): 3시간 이하로 빈 구간은 앞뒤 기록으로 채워 계산(같은 방송이면 앞뒤 값 사이 직선,
 #   빈 사이에 방송이 시작됐으면 시작 시각부터 뒤 값). '수집률'은 실제로 수집한 시간만 셈.
 #   지난 날짜 전부 다시 계산: Actions → stellive-viewers → Run workflow → task에 report, date에 all
@@ -70,6 +72,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run stellive.yml --repo "$GITHUB_REPOSITORY" --ref main -f task=collect || echo "다음 실행 예약 실패 — 예약(cron)이 이어받음"
+
+      - name: 유튜브 수집·리포트 대신 켜기 (2026-12-11)
+        # GitHub가 youtube.yml 예약(3시간마다 수집·09:10 리포트)을 11/24 오후부터 하루 1~4번만 켜서
+        # 새 영상 24·72시간 조회수가 비고 하루 경계가 들쭉날쭉해짐 → 매시간 확실히 도는 이 수집 실행이 대신 켠다.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow youtube.yml --limit 20 --json createdAt --jq '[.[].createdAt] | max // ""' || echo "")
+          age=999999
+          if [ -n "$last" ]; then age=$(( $(date +%s) - $(date -d "$last" +%s) )); fi
+          echo "마지막 유튜브 실행: ${last:-없음} ($((age / 60))분 전)"
+          # 수집: 마지막 유튜브 실행에서 2시간 30분이 지났으면
+          if [ "$age" -ge 9000 ]; then
+            gh workflow run youtube.yml --repo "$GITHUB_REPOSITORY" --ref main -f task=run && echo "유튜브 수집 켬" || echo "유튜브 수집 켜기 실패"
+          fi
+          # 리포트: 09:10(KST)이 지났는데 오늘 리포트가 아직 없고, 30분 안에 켠 유튜브 실행도 없으면
+          if [ "$(date +%H%M)" -ge 0910 ] && [ ! -e "youtube/reports/youtube/$(date +%F).md" ] && [ "$age" -ge 1800 ]; then
+            gh workflow run youtube.yml --repo "$GITHUB_REPOSITORY" --ref main -f task=report && echo "유튜브 리포트 켬" || echo "유튜브 리포트 켜기 실패"
+          fi
 
       - name: 수집 (약 55분 동안 2분마다)
         run: |
